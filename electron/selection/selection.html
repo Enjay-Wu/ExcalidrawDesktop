@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="zh">
+  <head>
+    <meta charset="utf-8" />
+    <title>截屏选区</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100vw;
+        height: 100vh;
+        overflow: hidden;
+        background: transparent;
+        cursor: crosshair;
+        user-select: none;
+        font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      canvas {
+        display: block;
+        width: 100vw;
+        height: 100vh;
+      }
+      .hint {
+        position: fixed;
+        top: 14px;
+        left: 50%;
+        transform: translateX(-50%);
+        color: #fff;
+        background: rgba(0, 0, 0, 0.55);
+        padding: 6px 12px;
+        border-radius: 6px;
+        pointer-events: none;
+        white-space: nowrap;
+      }
+      #toolbar {
+        position: fixed;
+        display: none;
+        z-index: 10;
+        background: #fff;
+        border-radius: 6px;
+        box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
+        overflow: hidden;
+      }
+      #toolbar button {
+        border: none;
+        padding: 9px 16px;
+        font: 13px/1 system-ui, sans-serif;
+        cursor: pointer;
+        background: #fff;
+        color: #1b1b1f;
+      }
+      #toolbar button:hover {
+        background: #f0f0f0;
+      }
+      #toolbar .ok {
+        color: #1b8c5a;
+        font-weight: 600;
+      }
+      #toolbar .cancel {
+        color: #d33;
+      }
+      #sizeTag {
+        position: fixed;
+        z-index: 9;
+        display: none;
+        color: #fff;
+        background: rgba(0, 0, 0, 0.6);
+        padding: 2px 6px;
+        border-radius: 4px;
+        font: 12px/1 system-ui, sans-serif;
+        pointer-events: none;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="c"></canvas>
+    <div class="hint">
+      拖动鼠标选择区域，松开后可拖动/缩放调整，点确认或取消（Esc 丢弃 / Enter 确认）
+    </div>
+    <div id="toolbar">
+      <button class="cancel" id="btnCancel">✗ 取消</button>
+      <button class="ok" id="btnOk">✓ 确认</button>
+    </div>
+    <div id="sizeTag"></div>
+    <script>
+      const canvas = document.getElementById("c");
+      const ctx = canvas.getContext("2d");
+      const toolbar = document.getElementById("toolbar");
+      const sizeTag = document.getElementById("sizeTag");
+      const btnOk = document.getElementById("btnOk");
+      const btnCancel = document.getElementById("btnCancel");
+
+      let rect = null; // { x, y, w, h }
+      let mode = "idle"; // idle | drawing | moving | resizing
+      let handle = null; // resizing 时的手柄
+      let start = null; // 鼠标起点
+      let orig = null; // 移动/缩放前的 rect 快照
+      let done = false;
+
+      const HANDLE_SIZE = 8;
+      const HANDLES = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
+      const CURSOR = {
+        nw: "nwse-resize",
+        se: "nwse-resize",
+        ne: "nesw-resize",
+        sw: "nesw-resize",
+        n: "ns-resize",
+        s: "ns-resize",
+        e: "ew-resize",
+        w: "ew-resize",
+      };
+
+      function resizeCanvas() {
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+        draw();
+      }
+      window.addEventListener("resize", resizeCanvas);
+
+      const norm = (r) => ({
+        x: Math.min(r.x, r.x + r.w),
+        y: Math.min(r.y, r.y + r.h),
+        w: Math.abs(r.w),
+        h: Math.abs(r.h),
+      });
+
+      function draw() {
+        const W = canvas.width;
+        const H = canvas.height;
+        ctx.clearRect(0, 0, W, H);
+        ctx.fillStyle = "rgba(0,0,0,0.45)";
+        ctx.fillRect(0, 0, W, H);
+        if (!rect) return;
+        // 擦亮选中区
+        ctx.clearRect(rect.x, rect.y, rect.w, rect.h);
+        ctx.strokeStyle = "#6965db";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(rect.x, rect.y, rect.w, rect.h);
+        // 8 个手柄
+        ctx.fillStyle = "#6965db";
+        const xs = [rect.x, rect.x + rect.w / 2, rect.x + rect.w];
+        const ys = [rect.y, rect.y + rect.h / 2, rect.y + rect.h];
+        for (const y of ys) {
+          for (const x of xs) {
+            ctx.fillRect(
+              x - HANDLE_SIZE / 2,
+              y - HANDLE_SIZE / 2,
+              HANDLE_SIZE,
+              HANDLE_SIZE,
+            );
+          }
+        }
+      }
+
+      function handleAt(px, py) {
+        if (!rect) return null;
+        const tol = HANDLE_SIZE + 2;
+        const pts = {
+          nw: [rect.x, rect.y],
+          n: [rect.x + rect.w / 2, rect.y],
+          ne: [rect.x + rect.w, rect.y],
+          e: [rect.x + rect.w, rect.y + rect.h / 2],
+          se: [rect.x + rect.w, rect.y + rect.h],
+          s: [rect.x + rect.w / 2, rect.y + rect.h],
+          sw: [rect.x, rect.y + rect.h],
+          w: [rect.x, rect.y + rect.h / 2],
+        };
+        for (const k of HANDLES) {
+          const [hx, hy] = pts[k];
+          if (Math.abs(px - hx) <= tol && Math.abs(py - hy) <= tol) return k;
+        }
+        return null;
+      }
+
+      const inside = (px, py) =>
+        !!rect &&
+        px >= rect.x &&
+        px <= rect.x + rect.w &&
+        py >= rect.y &&
+        py <= rect.y + rect.h;
+
+      function positionToolbar() {
+        if (!rect) {
+          toolbar.style.display = "none";
+          return;
+        }
+        const tbW = 150;
+        const tbH = 36;
+        let left = rect.x + rect.w - tbW;
+        let top = rect.y + rect.h + 6;
+        if (top + tbH > window.innerHeight) top = rect.y - tbH - 6;
+        if (left < 0) left = 0;
+        if (left + tbW > window.innerWidth)
+          left = window.innerWidth - tbW;
+        toolbar.style.left = left + "px";
+        toolbar.style.top = top + "px";
+        toolbar.style.display = "flex";
+      }
+
+      function positionSizeTag() {
+        if (!rect || mode === "idle") {
+          sizeTag.style.display = "none";
+          return;
+        }
+        sizeTag.textContent = `${Math.round(rect.w)} × ${Math.round(rect.h)}`;
+        let top = rect.y - 22;
+        if (top < 0) top = rect.y + rect.h + 4;
+        sizeTag.style.left = rect.x + "px";
+        sizeTag.style.top = top + "px";
+        sizeTag.style.display = "block";
+      }
+
+      function enterAdjusting() {
+        mode = "idle";
+        positionToolbar();
+        positionSizeTag();
+        draw();
+      }
+
+      function submit(r) {
+        if (done) return;
+        done = true;
+        window.selection.submit(r);
+      }
+
+      const pos = (e) => ({ x: e.clientX, y: e.clientY });
+
+      canvas.addEventListener("mousedown", (e) => {
+        if (e.button !== 0 || done) return;
+        const p = pos(e);
+        const h = handleAt(p.x, p.y);
+        if (h) {
+          mode = "resizing";
+          handle = h;
+          orig = { ...rect };
+          start = p;
+        } else if (inside(p.x, p.y)) {
+          mode = "moving";
+          orig = { ...rect };
+          start = p;
+        } else {
+          mode = "drawing";
+          rect = { x: p.x, y: p.y, w: 0, h: 0 };
+          start = p;
+          toolbar.style.display = "none";
+        }
+        positionSizeTag();
+        draw();
+      });
+
+      window.addEventListener("mousemove", (e) => {
+        const p = pos(e);
+        if (mode === "idle") {
+          const h = handleAt(p.x, p.y);
+          document.body.style.cursor = h
+            ? CURSOR[h]
+            : inside(p.x, p.y)
+              ? "move"
+              : "crosshair";
+          return;
+        }
+        if (mode === "drawing") {
+          rect = norm({ x: start.x, y: start.y, w: p.x - start.x, h: p.y - start.y });
+        } else if (mode === "moving") {
+          rect = {
+            ...orig,
+            x: orig.x + (p.x - start.x),
+            y: orig.y + (p.y - start.y),
+          };
+        } else if (mode === "resizing") {
+          const dx = p.x - start.x;
+          const dy = p.y - start.y;
+          let { x, y, w, h } = orig;
+          if (handle.includes("w")) {
+            x = orig.x + dx;
+            w = orig.w - dx;
+          }
+          if (handle.includes("e")) w = orig.w + dx;
+          if (handle.includes("n")) {
+            y = orig.y + dy;
+            h = orig.h - dy;
+          }
+          if (handle.includes("s")) h = orig.h + dy;
+          rect = norm({ x, y, w, h });
+        }
+        positionSizeTag();
+        draw();
+      });
+
+      window.addEventListener("mouseup", () => {
+        if (mode === "drawing") {
+          if (!rect || rect.w < 4 || rect.h < 4) {
+            rect = null;
+            mode = "idle";
+            toolbar.style.display = "none";
+            sizeTag.style.display = "none";
+          } else {
+            enterAdjusting();
+          }
+        } else if (mode === "moving" || mode === "resizing") {
+          enterAdjusting();
+        }
+      });
+
+      btnOk.addEventListener("click", () => {
+        if (rect && rect.w > 0 && rect.h > 0) {
+          submit({ x: rect.x, y: rect.y, width: rect.w, height: rect.h });
+        } else {
+          submit(null);
+        }
+      });
+      btnCancel.addEventListener("click", () => submit(null));
+
+      window.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") submit(null);
+        if (e.key === "Enter" && rect && rect.w > 0 && rect.h > 0) {
+          submit({ x: rect.x, y: rect.y, width: rect.w, height: rect.h });
+        }
+      });
+      window.addEventListener("contextmenu", (e) => {
+        e.preventDefault();
+        submit(null);
+      });
+
+      resizeCanvas();
+    </script>
+  </body>
+</html>
