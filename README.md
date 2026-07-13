@@ -66,7 +66,7 @@ yarn build:desktop   # 输出到 desktop-release/
 - `Excalidraw 1.0.0.exe` — 免安装版（双击即用）
 
 ### 2.直接安装
-在realse里有打包好的exe安装包
+在release里有打包好的exe安装包
 - `Excalidraw Setup 1.0.0.exe` — 安装版（**可选择安装位置**）
 - `Excalidraw 1.0.0.exe` — 免安装版（双击即用）
 
