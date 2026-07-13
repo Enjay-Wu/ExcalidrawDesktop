@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { exportToCanvas } from "@excalidraw/excalidraw";
 import { loadFromBlob } from "@excalidraw/excalidraw/data/blob";
+import { noteColors } from "./noteTheme";
 
 type NoteItem = {
   name: string;
@@ -8,42 +9,9 @@ type NoteItem = {
   ext: "excalidraw" | "md";
   mtime: number;
 };
-// 盒子（虚拟分组）：盒子名 → 笔记路径数组
 type Boxes = Record<string, string[]>;
 
 const NOTES_DIR_KEY = "excalidraw-notes-dir";
-
-const btnStyle: React.CSSProperties = {
-  padding: "6px 12px",
-  border: "1px solid #ccc",
-  borderRadius: 6,
-  background: "#fff",
-  color: "#1b1b1f",
-  cursor: "pointer",
-  font: "12px system-ui, sans-serif",
-};
-
-const miniBtn: React.CSSProperties = {
-  border: "none",
-  background: "rgba(125,125,125,0.16)",
-  cursor: "pointer",
-  padding: "4px 7px",
-  fontSize: 13,
-  lineHeight: 1,
-  borderRadius: 5,
-  flexShrink: 0,
-};
-
-const tagBtn = (active: boolean): React.CSSProperties => ({
-  padding: "4px 10px",
-  border: "1px solid " + (active ? "#6965db" : "#ccc"),
-  borderRadius: 14,
-  background: active ? "#6965db" : "#fff",
-  color: active ? "#fff" : "#1b1b1f",
-  cursor: "pointer",
-  font: "12px system-ui, sans-serif",
-  whiteSpace: "nowrap",
-});
 
 function formatTime(ms: number) {
   if (!ms) return "";
@@ -53,8 +21,10 @@ function formatTime(ms: number) {
 }
 
 export const NotesPanel: React.FC<{
+  isDark: boolean;
   onOpenNote: (path: string, ext: "excalidraw" | "md") => void;
-}> = ({ onOpenNote }) => {
+}> = ({ isDark, onOpenNote }) => {
+  const c = noteColors(isDark);
   const [dir, setDir] = useState<string | null>(() =>
     localStorage.getItem(NOTES_DIR_KEY),
   );
@@ -106,22 +76,15 @@ export const NotesPanel: React.FC<{
     reloadBoxes(dir);
   }, [dir, reloadNotes, reloadBoxes]);
 
-  // 清理 boxes 里已不存在的笔记路径（文件被重命名/删除后自动同步）
   useEffect(() => {
-    if (!dir || items.length === 0) {
-      return;
-    }
+    if (!dir || items.length === 0) return;
     const validPaths = new Set(items.map((it) => it.path));
     let changed = false;
     const next: Boxes = {};
     for (const [name, paths] of Object.entries(boxes)) {
       const filtered = paths.filter((p) => validPaths.has(p));
-      if (filtered.length !== paths.length) {
-        changed = true;
-      }
-      if (filtered.length > 0) {
-        next[name] = filtered;
-      }
+      if (filtered.length !== paths.length) changed = true;
+      if (filtered.length > 0) next[name] = filtered;
     }
     if (changed) {
       setBoxes(next);
@@ -160,15 +123,11 @@ export const NotesPanel: React.FC<{
   };
 
   const deleteBox = (name: string) => {
-    if (!window.confirm(`删除盒子“${name}”？（笔记文件不受影响）`)) {
-      return;
-    }
+    if (!window.confirm(`删除盒子“${name}”？（笔记文件不受影响）`)) return;
     const next = { ...boxes };
     delete next[name];
     persistBoxes(next);
-    if (selectedBox === name) {
-      setSelectedBox(null);
-    }
+    if (selectedBox === name) setSelectedBox(null);
   };
 
   const startRename = (item: NoteItem) => {
@@ -186,7 +145,6 @@ export const NotesPanel: React.FC<{
       window.alert("重命名失败：" + (res?.error || ""));
       return;
     }
-    // 重命名后更新 boxes 里的路径（保留盒子归属）
     const idx = item.path.lastIndexOf(item.name);
     if (idx >= 0) {
       const newPath = item.path.substring(0, idx) + newName;
@@ -216,6 +174,36 @@ export const NotesPanel: React.FC<{
       : items
   ).filter((it) => !q || it.name.toLowerCase().includes(q));
 
+  const btnStyle: React.CSSProperties = {
+    padding: "6px 12px",
+    border: `1px solid ${c.border}`,
+    borderRadius: 6,
+    background: c.bg,
+    color: c.text,
+    cursor: "pointer",
+    font: "12px system-ui, sans-serif",
+  };
+  const miniBtn: React.CSSProperties = {
+    border: "none",
+    background: c.hover,
+    cursor: "pointer",
+    padding: "4px 7px",
+    fontSize: 13,
+    lineHeight: 1,
+    borderRadius: 5,
+    flexShrink: 0,
+  };
+  const tagStyle = (active: boolean): React.CSSProperties => ({
+    padding: "4px 10px",
+    border: `1px solid ${active ? c.accent : c.border}`,
+    borderRadius: 14,
+    background: active ? c.accent : c.bg,
+    color: active ? c.accentText : c.text,
+    cursor: "pointer",
+    font: "12px system-ui, sans-serif",
+    whiteSpace: "nowrap",
+  });
+
   return (
     <div
       style={{
@@ -232,23 +220,35 @@ export const NotesPanel: React.FC<{
       <style>{`
         .notes-scroll { scrollbar-width: auto !important; }
         .notes-scroll::-webkit-scrollbar { width: 10px; -webkit-appearance: none; display: block !important; }
-        .notes-scroll::-webkit-scrollbar-thumb { background: rgba(125,125,125,0.45); border-radius: 5px; }
+        .notes-scroll::-webkit-scrollbar-thumb { background: ${isDark ? "#444" : "rgba(125,125,125,0.45)"}; border-radius: 5px; }
         .notes-scroll::-webkit-scrollbar-track { background: transparent; }
       `}</style>
 
-      {/* 选择目录 */}
-      <div style={{ display: "flex", gap: 8, alignItems: "center", flexShrink: 0 }}>
+      <div
+        style={{
+          display: "flex",
+          gap: 8,
+          alignItems: "center",
+          flexShrink: 0,
+        }}
+      >
         <button type="button" onClick={pickDir} style={btnStyle}>
           选择目录
         </button>
         {dir && (
-          <span style={{ fontSize: 11, opacity: 0.7, wordBreak: "break-all", flex: 1 }}>
+          <span
+            style={{
+              fontSize: 11,
+              opacity: 0.7,
+              wordBreak: "break-all",
+              flex: 1,
+            }}
+          >
             {dir}
           </span>
         )}
       </div>
 
-      {/* 搜索框 */}
       {dir && (
         <input
           type="text"
@@ -257,31 +257,43 @@ export const NotesPanel: React.FC<{
           onChange={(e) => setSearchQuery(e.target.value)}
           style={{
             padding: "6px 10px",
-            border: "1px solid #ccc",
+            border: `1px solid ${c.border}`,
             borderRadius: 6,
             fontSize: 12,
             outline: "none",
             flexShrink: 0,
             boxSizing: "border-box",
+            background: c.inputBg,
+            color: c.text,
           }}
         />
       )}
 
-      {/* 盒子栏 */}
       {dir && (
-        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", flexShrink: 0, alignItems: "center" }}>
+        <div
+          style={{
+            display: "flex",
+            gap: 6,
+            flexWrap: "wrap",
+            flexShrink: 0,
+            alignItems: "center",
+          }}
+        >
           <button
             type="button"
-            style={tagBtn(selectedBox === null)}
+            style={tagStyle(selectedBox === null)}
             onClick={() => setSelectedBox(null)}
           >
             全部({items.length})
           </button>
           {Object.keys(boxes).map((name) => (
-            <span key={name} style={{ display: "inline-flex", alignItems: "center" }}>
+            <span
+              key={name}
+              style={{ display: "inline-flex", alignItems: "center" }}
+            >
               <button
                 type="button"
-                style={tagBtn(selectedBox === name)}
+                style={tagStyle(selectedBox === name)}
                 onClick={() => setSelectedBox(name)}
               >
                 {name}({(boxes[name] || []).length})
@@ -322,14 +334,20 @@ export const NotesPanel: React.FC<{
               style={{
                 padding: "4px 8px",
                 fontSize: 12,
-                border: "1px solid #6965db",
+                border: `1px solid ${c.accent}`,
                 borderRadius: 14,
                 outline: "none",
                 width: 90,
+                background: c.inputBg,
+                color: c.text,
               }}
             />
           ) : (
-            <button type="button" style={tagBtn(false)} onClick={() => setAddingBox(true)}>
+            <button
+              type="button"
+              style={tagStyle(false)}
+              onClick={() => setAddingBox(true)}
+            >
               ➕ 新建盒子
             </button>
           )}
@@ -348,7 +366,6 @@ export const NotesPanel: React.FC<{
         </div>
       )}
 
-      {/* 卡片区 */}
       <div
         className="notes-scroll"
         style={{
@@ -375,6 +392,7 @@ export const NotesPanel: React.FC<{
             onOpenNote={onOpenNote}
             onDelete={() => remove(it)}
             onToggleBox={(boxName) => toggleNoteInBox(boxName, it.path)}
+            isDark={isDark}
           />
         ))}
       </div>
@@ -394,6 +412,7 @@ const NoteCard: React.FC<{
   onOpenNote: (path: string, ext: "excalidraw" | "md") => void;
   onDelete: () => void;
   onToggleBox: (boxName: string) => void;
+  isDark: boolean;
 }> = ({
   item,
   boxes,
@@ -406,7 +425,9 @@ const NoteCard: React.FC<{
   onOpenNote,
   onDelete,
   onToggleBox,
+  isDark,
 }) => {
+  const c = noteColors(isDark);
   const [thumb, setThumb] = useState<string | null>(null);
   const [boxMenuOpen, setBoxMenuOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -458,17 +479,16 @@ const NoteCard: React.FC<{
   return (
     <div
       style={{
-        border: "1px solid #e0e0e0",
+        border: `1px solid ${c.border}`,
         borderRadius: 10,
         overflow: "hidden",
-        background: "#fff",
+        background: c.cardBg,
         display: "flex",
         flexDirection: "column",
         height: 220,
         position: "relative",
       }}
     >
-      {/* 所属盒子标签（左上角） */}
       {itemBoxes.length > 0 && (
         <div
           style={{
@@ -484,8 +504,8 @@ const NoteCard: React.FC<{
             <span
               key={b}
               style={{
-                background: "rgba(105,101,219,0.9)",
-                color: "#fff",
+                background: c.accent,
+                color: c.accentText,
                 fontSize: 10,
                 padding: "1px 6px",
                 borderRadius: 8,
@@ -508,8 +528,8 @@ const NoteCard: React.FC<{
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
-          background: "rgba(125,125,125,0.06)",
-          color: "#888",
+          background: c.thumbBg,
+          color: c.subText,
           fontSize: 12,
           cursor: "pointer",
         }}
@@ -518,7 +538,11 @@ const NoteCard: React.FC<{
           thumb ? (
             <img
               src={thumb}
-              style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "contain" }}
+              style={{
+                maxWidth: "100%",
+                maxHeight: "100%",
+                objectFit: "contain",
+              }}
             />
           ) : (
             "加载中…"
@@ -528,12 +552,11 @@ const NoteCard: React.FC<{
         )}
       </div>
 
-      {/* 固定白条 footer */}
       <div
         style={{
           padding: "6px 8px",
-          borderTop: "1px solid #eee",
-          background: "#fff",
+          borderTop: `1px solid ${c.border}`,
+          background: c.cardBg,
           flexShrink: 0,
         }}
       >
@@ -556,10 +579,12 @@ const NoteCard: React.FC<{
               width: "100%",
               fontSize: 11,
               padding: "3px 5px",
-              border: "1px solid #6965db",
+              border: `1px solid ${c.accent}`,
               borderRadius: 4,
               boxSizing: "border-box",
               outline: "none",
+              background: c.inputBg,
+              color: c.text,
             }}
           />
         ) : (
@@ -581,7 +606,16 @@ const NoteCard: React.FC<{
               type="button"
               onClick={() => setBoxMenuOpen((v) => !v)}
               title="放入盒子"
-              style={miniBtn}
+              style={{
+                border: "none",
+                background: c.hover,
+                cursor: "pointer",
+                padding: "4px 7px",
+                fontSize: 13,
+                lineHeight: 1,
+                borderRadius: 5,
+                flexShrink: 0,
+              }}
             >
               📦
             </button>
@@ -589,7 +623,16 @@ const NoteCard: React.FC<{
               type="button"
               onClick={() => onStartRename(item)}
               title="重命名"
-              style={miniBtn}
+              style={{
+                border: "none",
+                background: c.hover,
+                cursor: "pointer",
+                padding: "4px 7px",
+                fontSize: 13,
+                lineHeight: 1,
+                borderRadius: 5,
+                flexShrink: 0,
+              }}
             >
               ✏️
             </button>
@@ -597,7 +640,16 @@ const NoteCard: React.FC<{
               type="button"
               onClick={onDelete}
               title="删除（移到回收站）"
-              style={miniBtn}
+              style={{
+                border: "none",
+                background: c.hover,
+                cursor: "pointer",
+                padding: "4px 7px",
+                fontSize: 13,
+                lineHeight: 1,
+                borderRadius: 5,
+                flexShrink: 0,
+              }}
             >
               🗑
             </button>
@@ -608,24 +660,30 @@ const NoteCard: React.FC<{
         </div>
       </div>
 
-      {/* 📦 下拉菜单：选盒子加入/移出 */}
       {boxMenuOpen && (
         <div
           style={{
             position: "absolute",
             bottom: 52,
             right: 8,
-            background: "#fff",
-            border: "1px solid #e0e0e0",
+            background: c.cardBg,
+            border: `1px solid ${c.border}`,
             borderRadius: 8,
-            boxShadow: "0 4px 16px rgba(0,0,0,0.18)",
+            boxShadow: c.shadow,
             zIndex: 5,
             minWidth: 120,
             padding: 4,
           }}
         >
           {boxNames.length === 0 && (
-            <div style={{ fontSize: 11, opacity: 0.6, padding: "6px 8px" }}>
+            <div
+              style={{
+                fontSize: 11,
+                opacity: 0.6,
+                padding: "6px 8px",
+                color: c.subText,
+              }}
+            >
               先在顶部新建盒子
             </div>
           )}
@@ -635,23 +693,22 @@ const NoteCard: React.FC<{
               <button
                 key={b}
                 type="button"
-                onClick={() => {
-                  onToggleBox(b);
-                }}
+                onClick={() => onToggleBox(b)}
                 style={{
                   display: "block",
                   width: "100%",
                   textAlign: "left",
                   padding: "6px 8px",
                   border: "none",
-                  background: inBox ? "rgba(105,101,219,0.12)" : "transparent",
-                  color: "#1b1b1f",
+                  background: inBox ? c.accentSoft : "transparent",
+                  color: c.text,
                   font: "12px system-ui, sans-serif",
                   cursor: "pointer",
                   borderRadius: 4,
                 }}
               >
-                {inBox ? "✓ " : ""}{b}
+                {inBox ? "✓ " : ""}
+                {b}
               </button>
             );
           })}
@@ -665,7 +722,7 @@ const NoteCard: React.FC<{
               padding: "4px",
               border: "none",
               background: "transparent",
-              color: "#888",
+              color: c.subText,
               font: "11px system-ui, sans-serif",
               cursor: "pointer",
               marginTop: 2,

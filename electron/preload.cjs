@@ -21,7 +21,9 @@ window.addEventListener("drop", (event) => {
 // sandbox 下 require("electron") 仅返回安全子集（含 contextBridge / ipcRenderer）。
 const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("desktop", {
-  screenshot: (mode) => ipcRenderer.invoke("screenshot:start", { mode }),
+  screenshot: (mode, displayIndex) =>
+    ipcRenderer.invoke("screenshot:start", { mode, displayIndex }),
+  listDisplays: () => ipcRenderer.invoke("screen:listDisplays"),
   // 主进程 globalShortcut 触发时回调（mode 来自快捷键，如 "region"）。返回取消订阅函数。
   onScreenshotShortcut: (cb) => {
     const handler = (_event, data) => cb(data?.mode);
@@ -40,6 +42,8 @@ contextBridge.exposeInMainWorld("desktop", {
     ipcRenderer.invoke("notes:listBoxes", { dirPath }),
   saveBoxes: (dirPath, boxes) =>
     ipcRenderer.invoke("notes:saveBoxes", { dirPath, boxes }),
+  writeNote: (filePath, content) =>
+    ipcRenderer.invoke("fs:writeNote", { filePath, content }),
 });
 
 // 未来若要打通主进程↔渲染进程（原生文件对话框、系统菜单交互），

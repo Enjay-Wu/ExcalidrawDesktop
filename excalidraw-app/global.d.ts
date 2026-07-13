@@ -7,19 +7,15 @@ declare global {
     desktop?: {
       screenshot: (
         mode: "region" | "fullscreen",
+        displayIndex?: number,
       ) => Promise<{
         ok: boolean;
         dataURL?: string;
-        screens?: Array<{
-          dataURL: string;
-          x: number;
-          y: number;
-          width: number;
-          height: number;
-          scaleFactor: number;
-        }>;
         error?: string;
       }>;
+      listDisplays?: () => Promise<
+        Array<{ index: number; name: string; width: number; height: number }>
+      >;
       onScreenshotShortcut?: (
         cb: (mode: "region" | "fullscreen") => void,
       ) => (() => void) | undefined;
@@ -46,6 +42,10 @@ declare global {
       saveBoxes?: (
         dirPath: string,
         boxes: Record<string, string[]>,
+      ) => Promise<{ ok: boolean; error?: string }>;
+      writeNote?: (
+        filePath: string,
+        content: string,
       ) => Promise<{ ok: boolean; error?: string }>;
     };
   }

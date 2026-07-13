@@ -106,6 +106,7 @@ import Collab, {
 import { AppFooter } from "./components/AppFooter";
 import { AppMainMenu } from "./components/AppMainMenu";
 import { NotesModal } from "./components/NotesModal";
+import { MdEditorLayer } from "./components/MdEditorLayer";
 import {
   splitSelectedTextElement,
   canSplitSelectedTextElement,
@@ -454,10 +455,21 @@ const ExcalidrawWrapper = () => {
 
   const [errorMessage, setErrorMessage] = useState("");
   const [showScreenshotMenu, setShowScreenshotMenu] = useState(false);
+  const [displays, setDisplays] = useState<
+    Array<{ index: number; name: string; width: number; height: number }>
+  >([]);
+
+  useEffect(() => {
+    window.desktop?.listDisplays?.().then((list) => {
+      if (list && list.length > 0) {
+        setDisplays(list);
+      }
+    });
+  }, []);
 
   // 截屏（区域/全屏）→ 把截图作为图片元素插入当前画布中心
   const onScreenshot = useCallback(
-    async (mode: "region" | "fullscreen") => {
+    async (mode: "region" | "fullscreen", displayIndex?: number) => {
       setShowScreenshotMenu(false);
       if (!excalidrawAPI) {
         return;
@@ -466,53 +478,11 @@ const ExcalidrawWrapper = () => {
         window.alert("截屏功能仅桌面版可用");
         return;
       }
-      const res = await window.desktop.screenshot(mode);
-      if (!res?.ok) {
+      const res = await window.desktop.screenshot(mode, displayIndex);
+      if (!res?.ok || !res.dataURL) {
         return; // 用户取消或出错
       }
-      // 全屏：渲染层 canvas 拼接所有屏成虚拟桌面大图；区域：直接用 dataURL
-      let srcURL: string | undefined;
-      if (mode === "fullscreen" && res.screens?.length) {
-        try {
-          const screens = res.screens;
-          const minX = Math.min(...screens.map((d) => d.x));
-          const minY = Math.min(...screens.map((d) => d.y));
-          const maxX = Math.max(...screens.map((d) => d.x + d.width));
-          const maxY = Math.max(...screens.map((d) => d.y + d.height));
-          const sf = screens[0]?.scaleFactor || 1;
-          const canvas = document.createElement("canvas");
-          canvas.width = Math.round((maxX - minX) * sf);
-          canvas.height = Math.round((maxY - minY) * sf);
-          const ctx = canvas.getContext("2d");
-          if (!ctx) {
-            return;
-          }
-          for (const scr of screens) {
-            const simg = await new Promise<HTMLImageElement>(
-              (resolve, reject) => {
-                const i = new Image();
-                i.onload = () => resolve(i);
-                i.onerror = reject;
-                i.src = scr.dataURL;
-              },
-            );
-            ctx.drawImage(
-              simg,
-              Math.round((scr.x - minX) * sf),
-              Math.round((scr.y - minY) * sf),
-            );
-          }
-          srcURL = canvas.toDataURL("image/png");
-        } catch {
-          srcURL = undefined;
-        }
-      } else {
-        srcURL = res.dataURL;
-      }
-      if (!srcURL) {
-        return;
-      }
-      const dataURL = srcURL as DataURL;
+      const dataURL = res.dataURL as DataURL;
       try {
         const img = await new Promise<HTMLImageElement>((resolve, reject) => {
           const i = new Image();
@@ -580,6 +550,16 @@ const ExcalidrawWrapper = () => {
   }, [onScreenshot]);
 
   // 打开笔记：.excalidraw 加载到画布；.md 作为文本元素打开到画布
+  // 笔记标签栏（类似浏览器 tab）
+  const [openTabs, setOpenTabs] = useState<
+    Array<{ path: string; name: string; ext: "excalidraw" | "md" }>
+  >([]);
+  const [activeTab, setActiveTab] = useState<string | null>(null);
+  const [mdEditing, setMdEditing] = useState<{
+    path: string;
+    content: string;
+  } | null>(null);
+
   const openNote = useCallback(
     async (path: string, ext: "excalidraw" | "md") => {
       if (!excalidrawAPI) {
@@ -607,34 +587,43 @@ const ExcalidrawWrapper = () => {
             animation: true,
           });
         } else {
-          const appState = excalidrawAPI.getAppState();
-          const z = appState.zoom?.value ?? 1;
-          const cx = (-appState.scrollX + (appState.width || 0) / 2) / z;
-          const cy = (-appState.scrollY + (appState.height || 0) / 2) / z;
-          const el = newTextElement({
-            text,
-            x: cx,
-            y: cy,
-            textAlign: "left",
-            verticalAlign: "top",
-          });
-          excalidrawAPI.updateScene({
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            elements: [el] as any,
-            captureUpdate: CaptureUpdateAction.IMMEDIATELY,
-          });
-          excalidrawAPI.setViewport({
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            target: [el] as any,
-            fit: "scale-down",
-            animation: true,
-          });
+          // .md → 记录内容，MdEditorLayer 覆盖白板展示（也加标签）
+          setMdEditing({ path, content: text });
         }
+        // 加标签 + 设 active
+        const rawName = path.split(/[\\/]/).pop() || path;
+        const tabName = rawName.replace(/\.(excalidraw|md|markdown)$/i, "");
+        setOpenTabs((prev) =>
+          prev.find((t) => t.path === path)
+            ? prev
+            : [...prev, { path, name: tabName, ext }],
+        );
+        setActiveTab(path);
       } catch (e: any) {
         window.alert("打开笔记失败：" + (e?.message || e));
       }
     },
     [excalidrawAPI],
+  );
+
+  // 关闭标签：移除 + 如果关的是当前标签则切到末尾
+  const closeTab = useCallback(
+    (path: string) => {
+      setOpenTabs((prev) => {
+        const next = prev.filter((t) => t.path !== path);
+        if (activeTab === path) {
+          if (next.length > 0) {
+            const last = next[next.length - 1];
+            setActiveTab(last.path);
+            openNote(last.path, last.ext);
+          } else {
+            setActiveTab(null);
+          }
+        }
+        return next;
+      });
+    },
+    [activeTab, openNote],
   );
 
   const [showNotesModal, setShowNotesModal] = useState(false);
@@ -1295,11 +1284,28 @@ const ExcalidrawWrapper = () => {
                       overflow: "hidden",
                     }}
                   >
-                    {(["region", "fullscreen"] as const).map((m) => (
+                    <button
+                      type="button"
+                      onClick={() => onScreenshot("region")}
+                      style={{
+                        display: "block",
+                        width: "100%",
+                        textAlign: "left",
+                        padding: "8px 12px",
+                        border: "none",
+                        background: "transparent",
+                        color: "inherit",
+                        font: "13px/1.2 system-ui, sans-serif",
+                        cursor: "pointer",
+                      }}
+                    >
+                      区域截屏
+                    </button>
+                    {displays.map((d) => (
                       <button
-                        key={m}
+                        key={d.index}
                         type="button"
-                        onClick={() => onScreenshot(m)}
+                        onClick={() => onScreenshot("fullscreen", d.index)}
                         style={{
                           display: "block",
                           width: "100%",
@@ -1312,7 +1318,7 @@ const ExcalidrawWrapper = () => {
                           cursor: "pointer",
                         }}
                       >
-                        {m === "region" ? "区域截屏" : "全屏截屏"}
+                        全屏 - {d.name} ({d.width}×{d.height})
                       </button>
                     ))}
                   </div>
@@ -1336,6 +1342,83 @@ const ExcalidrawWrapper = () => {
           theme={appTheme}
           refresh={() => forceRefresh((prev) => !prev)}
         />
+        {/* 笔记标签栏（类似浏览器 tab） */}
+        {openTabs.length > 0 && (
+          <div
+            style={{
+              position: "absolute",
+              top: 14,
+              left: 60,
+              right: 290,
+              display: "flex",
+              gap: 4,
+              zIndex: 100,
+              overflowX: "auto",
+              overflowY: "hidden",
+              height: 40,
+              alignItems: "center",
+            }}
+          >
+            {openTabs.map((tab) => {
+              const isActive = activeTab === tab.path;
+              return (
+                <div
+                  key={tab.path}
+                  onClick={() => openNote(tab.path, tab.ext)}
+                  title={tab.name}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 4,
+                    height: 32,
+                    padding: "0 6px 0 12px",
+                    borderRadius: 8,
+                    background: isActive
+                      ? "#6965db"
+                      : "var(--island-bg-color, rgba(255,255,255,0.92))",
+                    color: isActive ? "#fff" : "var(--text-primary-color, #333)",
+                    fontSize: 12,
+                    cursor: "pointer",
+                    whiteSpace: "nowrap",
+                    boxShadow: "0 1px 3px rgba(0,0,0,0.12)",
+                    border: "1px solid rgba(0,0,0,0.06)",
+                    flexShrink: 0,
+                  }}
+                >
+                  <span
+                    style={{
+                      maxWidth: 120,
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                    }}
+                  >
+                    {tab.name}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      closeTab(tab.path);
+                    }}
+                    title="关闭标签"
+                    style={{
+                      border: "none",
+                      background: "transparent",
+                      color: "inherit",
+                      cursor: "pointer",
+                      fontSize: 14,
+                      lineHeight: 1,
+                      padding: "0 2px",
+                      opacity: 0.7,
+                    }}
+                  >
+                    ×
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
         <AppWelcomeScreen
           onCollabDialogOpen={onCollabDialogOpen}
           isCollabEnabled={!isCollabDisabled}
@@ -1405,9 +1488,23 @@ const ExcalidrawWrapper = () => {
         <AppSidebar />
         <NotesModal
           open={showNotesModal}
+          isDark={editorTheme === "dark"}
           onClose={() => setShowNotesModal(false)}
           onOpenNote={openNote}
         />
+        {(() => {
+          const active = openTabs.find((t) => t.path === activeTab);
+          if (active?.ext === "md" && mdEditing) {
+            return (
+              <MdEditorLayer
+                path={mdEditing.path}
+                initialContent={mdEditing.content}
+                onClose={() => closeTab(active.path)}
+              />
+            );
+          }
+          return null;
+        })()}
 
         {errorMessage && (
           <ErrorDialog onClose={() => setErrorMessage("")}>

@@ -150,24 +150,16 @@ async function captureRegion() {
   return cropped.toDataURL();
 }
 
-ipcMain.handle("screenshot:start", async (_event, { mode } = {}) => {
+ipcMain.handle("screenshot:start", async (_event, { mode, displayIndex } = {}) => {
   try {
     if (mode === "fullscreen") {
-      // 截所有显示器，返回每屏图 + bounds（拼接交给渲染层 canvas，避免 sharp 运行时依赖）
+      // 截指定显示器（displayIndex），单屏 dataURL（不拼接）
       const displays = screen.getAllDisplays();
-      const screens = [];
-      for (const d of displays) {
-        const thumb = await captureDisplay(d.id);
-        screens.push({
-          dataURL: thumb.toDataURL(),
-          x: d.bounds.x,
-          y: d.bounds.y,
-          width: d.size.width,
-          height: d.size.height,
-          scaleFactor: d.scaleFactor,
-        });
-      }
-      return { ok: true, screens };
+      const display =
+        displays[typeof displayIndex === "number" ? displayIndex : 0] ||
+        screen.getPrimaryDisplay();
+      const thumb = await captureDisplay(display.id);
+      return { ok: true, dataURL: thumb.toDataURL() };
     }
     if (mode === "region") {
       const dataURL = await captureRegion();
@@ -288,7 +280,29 @@ ipcMain.handle("notes:saveBoxes", async (_e, { dirPath, boxes } = {}) => {
     return { ok: false, error: String((e && e.message) || e) };
   }
 });
+// 写笔记文件（保存 .md 编辑结果）
+ipcMain.handle("fs:writeNote", async (_e, { filePath, content } = {}) => {
+  if (!filePath) {
+    return { ok: false, error: "missing path" };
+  }
+  try {
+    await fs.promises.writeFile(filePath, content ?? "", "utf8");
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: String((e && e.message) || e) };
+  }
+});
 // ─── 笔记 IPC END ─────────────────────────────────────────────────────────
+// 列出所有显示器（供渲染层动态生成"全屏 - 显示器N"选项）
+ipcMain.handle("screen:listDisplays", () => {
+  return screen.getAllDisplays().map((d, i) => ({
+    index: i,
+    name: d.label || `显示器 ${i + 1}`,
+    width: d.size.width,
+    height: d.size.height,
+  }));
+});
+
 // ─── 截屏 END ────────────────────────────────────────────────────────────
 
 // 覆盖 Excalidraw 用到的资源类型；其余一律按二进制流返回。
